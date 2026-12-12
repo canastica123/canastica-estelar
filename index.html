@@ -1744,6 +1744,47 @@ const ACENTO = {
 const AGOTADOS = new Set(["Conjunto Bombom", "Cortador de Papas Profesional", "Crepera Eléctrica", "Dispensador de Bebidas"]);
 const agotado = p => !!p && AGOTADOS.has(p.n);
 const acento = c => ACENTO[c] || "#b8924a";
+/* ===== Conexión con la app Canastica: precios, agotados y productos nuevos ===== */
+const APP = { url: "https://hhptzaajftuhgfrtswlz.supabase.co", key: "sb_publishable_M0x9c2AwSbnzWN3udDGVyA_m5rVpjuS", slug: "canastica-estelar", cache: "ce-app" };
+function aplicarApp(lista) {
+  const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+  const porNombre = new Map();
+  lista.forEach(x => { const k = norm(x.nombre); if (!porNombre.has(k)) porNombre.set(k, []); porNombre.get(k).push(x); });
+  const vistos = new Map();
+  let ultimo = 0;
+  DATA.forEach(c => c.items.forEach(p => {
+    ultimo = Math.max(ultimo, p.i);
+    const k = norm(p.n), iguales = porNombre.get(k); if (!iguales) return;
+    const n = vistos.get(k) || 0; vistos.set(k, n + 1);
+    const x = iguales[Math.min(n, iguales.length - 1)];
+    if (x.precio >= 1000) p.p = "$" + String(Math.round(x.precio)).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " pesos";
+    if (x.disp === false) AGOTADOS.add(p.n); else if (x.disp === true) AGOTADOS.delete(p.n);
+  }));
+  /* productos nuevos: solo los que tienen foto y precio */
+  porNombre.forEach((iguales, k) => {
+    const x = iguales[0];
+    if (vistos.has(k) || !x.foto || !(x.precio >= 1000)) return;
+    const cat = DATA.find(c => norm(c.n) === norm(x.cat)) || DATA.find(c => c.n === "Varios") || DATA[0];
+    cat.items.push({ i: ++ultimo, n: x.nombre, p: "$" + String(Math.round(x.precio)).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " pesos", d: "", v: 0, s: "" });
+    FOTOS[x.nombre] = x.foto;
+    if (x.disp === false) AGOTADOS.add(x.nombre);
+  });
+}
+(function conectarApp() {
+  let guardado = null, tocado = false;
+  try { guardado = localStorage.getItem(APP.cache); if (guardado) aplicarApp(JSON.parse(guardado)); } catch (e) {}
+  ["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev => addEventListener(ev, () => { tocado = true; }, { once: true, passive: true }));
+  fetch(APP.url + "/rest/v1/catalogo?select=productos&slug=eq." + APP.slug, { headers: { apikey: APP.key } })
+    .then(r => r.ok ? r.json() : null)
+    .then(filas => {
+      if (!filas || !filas[0] || !Array.isArray(filas[0].productos)) return;
+      const nuevo = JSON.stringify(filas[0].productos); if (nuevo === guardado) return;
+      localStorage.setItem(APP.cache, nuevo);
+      /* si la persona aún no ha tocado nada, se recarga para mostrar lo último */
+      if (!tocado && performance.now() < 6000 && localStorage.getItem(APP.cache) === nuevo) location.reload();
+    })
+    .catch(() => {});
+})();
 const PRODUCTOS = [];
 DATA.forEach(c => c.items.forEach(p => { p.cat = c.n; PRODUCTOS.push(p); }));
 const PORID = new Map(PRODUCTOS.map(p => [p.i, p]));
